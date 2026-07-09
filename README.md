@@ -1,0 +1,74 @@
+# delegate — hand tasks to other models from Claude Code
+
+`/delegate <task>[, use <model-key>]` hands work to an external model over any OpenAI-compatible endpoint. Two modes:
+
+- **Agent mode** (default for code tasks): the delegate model runs as a coding agent ([aider](https://aider.chat)) in your repo — it reads and edits files itself. Claude only relays the task and verifies the diff, so Claude-side token use stays small; the heavy lifting burns the delegate provider's (cheap/free) tokens.
+- **Ask mode** (single-shot): prompt in, text out. For questions and text generation. Claude inlines the needed context, which costs Claude tokens — prefer agent mode for anything that touches files.
+
+## Install
+
+```bash
+mkdir -p ~/.claude/skills
+cp -r delegate ~/.claude/skills/
+chmod +x ~/.claude/skills/delegate/run.sh
+curl https://aider.chat/install.sh | sh                    # agent mode dependency
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshenv   # so Claude Code's shell finds it
+```
+
+(`brew install aider` also works but lags upstream. Don't use `pip` directly — Homebrew Pythons are PEP 668 "externally managed" and will refuse.)
+
+Requires `curl` and `jq` (`brew install jq`).
+
+## API keys — put them in `~/.zshenv`, not `~/.zshrc`
+
+Claude Code runs shell commands in a **non-interactive** shell, which for zsh sources only `~/.zshenv`. Keys in `~/.zshrc` work in your terminal but are invisible to Claude Code. Env vars only — never hardcode keys in files:
+
+```bash
+# in ~/.zshenv
+export DAHL_API_KEY="..."      # minimax / kimi
+export GEMINI_API_KEY="..."    # gemini
+```
+
+## Usage
+
+```
+/delegate make the investor avatar open their profile page, use minimax   ← agent mode (edits files)
+/delegate summarize the tradeoffs of approach A vs B, use kimi            ← ask mode (text back)
+```
+
+Direct:
+
+```bash
+~/.claude/skills/delegate/run.sh agent minimax "add a --verbose flag" src/cli.py
+~/.claude/skills/delegate/run.sh gemini "write a haiku about mutexes"
+~/.claude/skills/delegate/run.sh gemini -i design.png "extract colors, spacing, typography"   # vision
+echo "very long prompt" | ~/.claude/skills/delegate/run.sh kimi
+```
+
+Multi-model pipelines: chain via files — e.g. gemini (vision) extracts a design spec to `/tmp/spec.md`, then `run.sh agent minimax "implement the spec" --read /tmp/spec.md` (extra args pass through to aider), with Claude reviewing the diff at the end.
+
+## Adding a model — one line, any endpoint
+
+Append to `models.conf`; each model can have its own base URL and key env var. Works in both modes immediately.
+
+```
+key|base_url|model_id|api_key_env
+```
+
+Helpers: `run.sh list` (configured keys), `run.sh models <key>` (live ids on that endpoint).
+
+## Configured models (July 2026)
+
+| key     | model id                 | endpoint                          |
+| ------- | ------------------------ | --------------------------------- |
+| minimax | `MiniMaxAI/MiniMax-M2.7` | inference.dahl.global (default)   |
+| kimi    | `moonshotai/Kimi-K2.6`   | inference.dahl.global             |
+| gemini  | `gemini-3.5-flash`       | Google OpenAI-compat              |
+
+`glm` (`zai-org/GLM-5.2`) is commented out — dahl lists it "coming soon" but the endpoint doesn't serve it; uncomment when `run.sh models glm` shows a GLM id.
+
+## Notes
+
+- Bearer auth assumed. `<think>…</think>` reasoning blocks are stripped from ask-mode output (`DELEGATE_KEEP_THINK=1` keeps them).
+- Agent mode runs aider with `--yes-always --no-auto-commits`; review with `git diff`. Different backend: set `DELEGATE_AGENT_CMD` to any executable — it receives `<task> [files...]` with `OPENAI_API_BASE`, `OPENAI_API_KEY`, `DELEGATE_MODEL` in env.
+- Other env overrides: `DELEGATE_CONF` (alternate registry), `DELEGATE_TIMEOUT` (ask-mode seconds, default 300).

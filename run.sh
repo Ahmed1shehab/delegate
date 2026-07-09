@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# delegate — send a single-shot task to an OpenAI-compatible model endpoint.
+# Providers live in models.conf (key|base_url|model_id|api_key_env), one line each.
+# API keys come from env vars only — never from files.
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CONF="${DELEGATE_CONF:-$DIR/models.conf}"
+TIMEOUT="${DELEGATE_TIMEOUT:-300}"
+
+usage() {
+  cat <<'EOF'
+delegate — send a single-shot task to an OpenAI-compatible model endpoint.
+
+  run.sh <model-key> <task...>              single-shot: task in, text out
+  run.sh <model-key> -i <img> <task...>     single-shot with an image (vision)
+  echo "task" | run.sh <model-key>          single-shot, task from stdin
+  run.sh agent <model-key> <task> [files]   agentic: model runs as a coding
+                                            agent (aider) in the current dir,
+                                            reading and editing files itself
+  run.sh list                               configured model keys
+  run.sh models <model-key>                 live model ids on that key's endpoint
+
+Registry: models.conf next to this script — key|base_url|model_id|api_key_env.
+Adding a provider = adding one line there. Both modes use the same registry.
+EOF
+}
+
+die() { printf 'delegate: %s\n' "$*" >&2; exit 1; }
+command -v jq >/dev/null 2>&1 || die "jq is required (brew install jq)"
+command -v curl >/dev/null 2>&1 || die "curl is required"
+[ -f "$CONF" ] || die "config not found: $CONF"
+
+keys() { awk -F'|' '!/^[[:space:]]*(#|$)/ && NF>=4 { gsub(/[[:space:]]/,"",$1); printf "%s ", $1 }' "$CONF"; }
+
+# lookup <key> — sets BASE_URL, MODEL, KEY_VAR, API_KEY
+lookup() {
+  local line
+  line="$(awk -F'|' -v k="$1" '!/^[[:space:]]*(#|$)/ { s=$1; gsub(/[[:space:]]/,"",s); if (s==k) { print; exit } }' "$CONF")"
+  [ -n "$line" ] || die "unknown model key '$1' — configured: $(keys)"
+  IFS='|' read -r _ BASE_URL MODEL KEY_VAR <<<"$line"
+  BASE_URL="$(printf '%s' "${BASE_URL:-}" | tr -d '[:space:]')"; BASE_URL="${BASE_URL%/}"
+  MODEL="$(printf '%s' "${MODEL:-}" | tr -d '[:space:]')"
+  KEY_VAR="$(printf '%s' "${KEY_VAR:-}" | tr -d '[:space:]')"
+  { [ -n "$BASE_URL" ] && [ -n "$MODEL" ] && [ -n "$KEY_VAR" ]; } \
+    || die "malformed line for '$1' in $CONF (need key|base_url|model_id|api_key_env)"
+  API_KEY="${!KEY_VAR:-}"
+}
+
+require_key() { [ -n "$API_KEY" ] || die "\$$KEY_VAR is not set — export it in ~/.zshenv (NOT ~/.zshrc; non-interactive shells don't read zshrc — see README.md)"; }
+
+chat() { # $1 = task text; optional $IMG = image path for vision input
+  local payload resp mime b64f
+  if [ -n "${IMG:-}" ]; then
+    [ -f "$IMG" ] || die "image not found: $IMG"
+    case "$IMG" in
+      *.jpg|*.jpeg|*.JPG|*.JPEG) mime="image/jpeg";;
+      *.webp) mime="image/webp";;
+      *.gif)  mime="image/gif";;
+      *)      mime="image/png";;
+    esac
+    # base64 goes through a temp file + jq --rawfile, and the payload through
+    # curl's stdin — keeps multi-MB images clear of ARG_MAX limits.
+    b64f="$(mktemp)"
+    base64 < "$IMG" | tr -d '\n' > "$b64f"
+    payload="$(jq -n --arg m "$MODEL" --arg t "$1" --arg mime "$mime" --rawfile img "$b64f" \
+      '{model:$m, messages:[{role:"user", content:[
+          {type:"text", text:$t},
+          {type:"image_url", image_url:{url:("data:"+$mime+";base64,"+$img)}}]}]}')"
+    rm -f "$b64f"
+  else
+    payload="$(jq -n --arg m "$MODEL" --arg t "$1" '{model:$m, messages:[{role:"user",content:$t}]}')"
+  fi
+  resp="$(printf '%s' "$payload" | curl -sS --max-time "$TIMEOUT" "$BASE_URL/chat/completions" \
+      -H "Authorization: Bearer $API_KEY" \
+      -H "Content-Type: application/json" \
+      --data-binary @-)" || die "request to $BASE_URL failed"
+  if printf '%s' "$resp" | jq -e '(.choices[0].message.content // null) != null' >/dev/null 2>&1; then
+    if [ "${DELEGATE_KEEP_THINK:-}" = "1" ]; then
+      printf '%s' "$resp" | jq -r '.choices[0].message.content'
+    else
+      # strip inlined reasoning (e.g. MiniMax M2.7) and leading/trailing whitespace
+      printf '%s' "$resp" | jq -r '.choices[0].message.content
+        | gsub("<think>.*?</think>\\s*"; ""; "m") | sub("^\\s+"; "") | sub("\\s+$"; "")'
+    fi
+  else
+    die "API error: $(printf '%s' "$resp" | jq -r '
+      if (.error|type)=="object" then (.error.message // (.error|tostring))
+      elif .error != null then (.error|tostring)
+      else tostring end' 2>/dev/null || printf '%s' "$resp")"
+  fi
+}
+
+case "${1:-}" in
+  ""|-h|--help)
+    usage; exit 0;;
+  list)
+    awk -F'|' '!/^[[:space:]]*(#|$)/ && NF>=4 {
+      gsub(/[[:space:]]/,"",$1); gsub(/[[:space:]]/,"",$3); gsub(/[[:space:]]/,"",$4);
+      printf "%-10s %-42s ($%s)\n", $1, $3, $4 }' "$CONF";;
+  agent)
+    [ -n "${2:-}" ] && [ -n "${3:-}" ] || die "usage: run.sh agent <model-key> <task> [files...]"
+    [ "$(pwd -P)" != "$(cd "$HOME" && pwd -P)" ] \
+      || die "refusing to run an agent in your home directory — cd into the project first"
+    lookup "$2"; require_key
+    task="$3"; shift 3
+    # Override hook: point DELEGATE_AGENT_CMD at any script/binary; it receives
+    # the task + file args, with OPENAI_API_BASE/OPENAI_API_KEY/DELEGATE_MODEL set.
+    if [ -n "${DELEGATE_AGENT_CMD:-}" ]; then
+      OPENAI_API_BASE="$BASE_URL" OPENAI_API_KEY="$API_KEY" DELEGATE_MODEL="$MODEL" \
+        exec "$DELEGATE_AGENT_CMD" "$task" "$@"
+    fi
+    command -v aider >/dev/null 2>&1 \
+      || die "aider not installed (or not on this shell's PATH — add ~/.local/bin to PATH in ~/.zshenv). Install: curl https://aider.chat/install.sh | sh"
+    # PYTHONUNBUFFERED so progress streams live even when output is piped/backgrounded;
+    # DELEGATE_AGENT_TIMEOUT (seconds) caps each API call on flaky endpoints if set.
+    OPENAI_API_BASE="$BASE_URL" OPENAI_API_KEY="$API_KEY" PYTHONUNBUFFERED=1 \
+      exec aider --model "openai/$MODEL" --weak-model "openai/$MODEL" \
+        --message "$task" --yes-always --no-auto-commits --no-pretty \
+        ${DELEGATE_AGENT_TIMEOUT:+--timeout "$DELEGATE_AGENT_TIMEOUT"} \
+        --no-check-update --no-show-model-warnings "$@";;
+  models)
+    [ -n "${2:-}" ] || die "usage: run.sh models <model-key>"
+    lookup "$2"
+    args=(-sS --max-time 60 "$BASE_URL/models")
+    [ -n "$API_KEY" ] && args+=(-H "Authorization: Bearer $API_KEY")
+    resp="$(curl "${args[@]}")" || die "request to $BASE_URL failed"
+    printf '%s\n' "$resp" | jq -r '.data[].id' 2>/dev/null || printf '%s\n' "$resp";;
+  *)
+    key="$1"; shift
+    IMG=""
+    if [ "${1:-}" = "-i" ]; then
+      IMG="${2:-}"; [ -n "$IMG" ] || die "usage: run.sh <model-key> -i <image> <task...>"
+      shift 2
+    fi
+    lookup "$key"; require_key
+    case "$MODEL" in CHANGEME*) die "placeholder model id for '$key' — run 'run.sh models $key' and edit $CONF";; esac
+    if [ $# -gt 0 ]; then task="$*"; else task="$(cat)"; fi
+    [[ "$task" =~ [^[:space:]] ]] || die "empty task"
+    chat "$task";;
+esac
