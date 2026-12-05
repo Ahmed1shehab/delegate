@@ -73,9 +73,12 @@ Helpers: `run.sh list` (configured keys), `run.sh models <key>` (live ids on tha
 | gemini      | `gemini-4-neon-high`            | Google AI subscription via `agy` |
 | gemini-max  | `gemini-4-neon-xhigh`           | Google AI subscription via `agy` |
 | gemini-fast | `gemini-4-hydrogen-high`        | Google AI subscription via `agy` |
-| gemini-orch | `gemini-pro-orchestrator-neon`  | Google AI subscription via `agy` |
 
-**`agy` entries (Dec 2026):** a `base_url` of `agy` runs the Antigravity CLI instead of an HTTP endpoint, so it bills the Google AI subscription (no key; the 4th field is `-`). Ask mode runs sandboxed in a temp dir (`-i` images are copied in); agent mode runs `agy --mode accept-edits` in the repo. Env: `DELEGATE_AGY_MODE`, `DELEGATE_AGY_TIMEOUT` (default `60m`), `DELEGATE_AGY_FLAGS`. The old API route is kept commented out as `gemini-api`.
+**`agy` entries (Dec 2026):** a `base_url` of `agy` runs the Antigravity CLI instead of an HTTP endpoint, so it bills the Google AI subscription (no key; the 4th field is `-`). These are **ask mode only** (sandboxed in a temp dir; `-i` images are copied in). Env: `DELEGATE_AGY_FLAGS`. The old API route is kept commented out as `gemini-api`.
+
+## Works with delegate-skills
+
+Coding work for Gemini and Codex goes through [amElnagdy/delegate-skills](https://github.com/amElnagdy/delegate-skills) (`agy-delegate`, `codex-delegate`) with fleet lanes in `~/.config/delegate-skills/config.json` — `gemini`, `gemini-hard`, `gemini-review`, `gemini-fast`, `codex`, `codex-hard`, `codex-review`, `codex-fast`, `codex-visual`. This skill covers what those don't: single-shot questions, image questions, pipelines, and the dahl-hosted models.
 
 `glm` (`zai-org/GLM-5.2`) is commented out — dahl lists it "coming soon" but the endpoint doesn't serve it; uncomment when `run.sh models glm` shows a GLM id.
 

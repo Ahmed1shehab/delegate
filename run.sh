@@ -131,21 +131,8 @@ case "${1:-}" in
       || die "refusing to run an agent in your home directory — cd into the project first"
     lookup "$2"; require_key
     task="$3"; shift 3
-    if [ "$BASE_URL" = "agy" ]; then
-      agy_bin
-      # Edits auto-accepted; shell commands follow agy's own allow-list
-      # (~/.gemini/antigravity-cli/settings.json). Extra args: existing paths are
-      # named in the prompt, anything else passes through to agy.
-      agy_args=(); files=()
-      for f in "$@"; do if [ -e "$f" ]; then files+=("$f"); else agy_args+=("$f"); fi; done
-      [ ${#files[@]} -gt 0 ] && task="$task
-
-Start with these files: ${files[*]}"
-      exec agy --new-project --add-dir "$(pwd -P)" --model "$MODEL" \
-        --mode "${DELEGATE_AGY_MODE:-accept-edits}" --disable-slash-commands \
-        --print-timeout "${DELEGATE_AGY_TIMEOUT:-60m}" ${DELEGATE_AGY_FLAGS:-} \
-        ${agy_args[@]+"${agy_args[@]}"} --print "$task"
-    fi
+    [ "$BASE_URL" != "agy" ] \
+      || die "gemini keys are ask-mode only — for coding work use agy-delegate with --lane gemini (see SKILL.md)"
     # Override hook: point DELEGATE_AGENT_CMD at any script/binary; it receives
     # the task + file args, with OPENAI_API_BASE/OPENAI_API_KEY/DELEGATE_MODEL set.
     if [ -n "${DELEGATE_AGENT_CMD:-}" ]; then
