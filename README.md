@@ -11,13 +11,20 @@
 mkdir -p ~/.claude/skills
 cp -r delegate ~/.claude/skills/
 chmod +x ~/.claude/skills/delegate/run.sh
-curl https://aider.chat/install.sh | sh                    # agent mode dependency
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshenv   # so Claude Code's shell finds it
+curl -fsSL https://pi.dev/install.sh | sh                  # agent backend (see below)
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshenv   # so Claude Code's shell finds installed tools
 ```
 
-(`brew install aider` also works but lags upstream. Don't use `pip` directly — Homebrew Pythons are PEP 668 "externally managed" and will refuse.)
-
 Requires `curl` and `jq` (`brew install jq`).
+
+## Agent backends
+
+Agent mode uses the first installed of **pi → opencode → aider** (force one with `DELEGATE_AGENT=pi|opencode|aider`):
+
+- **[pi](https://pi.dev)** (recommended): minimal, token-efficient full agent — explores, edits, runs commands; respects your repo's `CLAUDE.md`/`AGENTS.md` and `.agents/skills`. Provider config is generated per-run in an isolated dir, so your global pi setup is untouched. Install: `curl -fsSL https://pi.dev/install.sh | sh`
+- **[opencode](https://opencode.ai)**: batteries-included full agent (LSP, etc.). Config injected per-run via env; permission overrides via `DELEGATE_OC_PERMISSION` (default allows edit+bash). Install: `curl -fsSL https://opencode.ai/install | bash`
+- **[aider](https://aider.chat)**: single-pass fallback (no agent loop). `DELEGATE_EDIT_FORMAT` (default `diff`), `DELEGATE_AGENT_TIMEOUT` (per-call seconds). Install: `curl https://aider.chat/install.sh | sh` (not pip — Homebrew Pythons refuse under PEP 668)
+- **Custom**: `DELEGATE_AGENT_CMD=<executable>` receives `<task> [files...]` with `OPENAI_API_BASE`, `OPENAI_API_KEY`, `DELEGATE_MODEL` in env.
 
 ## API keys — put them in `~/.zshenv`, not `~/.zshrc`
 
@@ -70,5 +77,5 @@ Helpers: `run.sh list` (configured keys), `run.sh models <key>` (live ids on tha
 ## Notes
 
 - Bearer auth assumed. `<think>…</think>` reasoning blocks are stripped from ask-mode output (`DELEGATE_KEEP_THINK=1` keeps them).
-- Agent mode runs aider with `--yes-always --no-auto-commits`; review with `git diff`. Different backend: set `DELEGATE_AGENT_CMD` to any executable — it receives `<task> [files...]` with `OPENAI_API_BASE`, `OPENAI_API_KEY`, `DELEGATE_MODEL` in env.
+- Agent-mode extra args after the task: existing file paths are attached to the delegate's context; anything else passes through to the backend CLI (e.g. `--thinking high` for pi). Always review with `git diff` — and commit/stash before delegating so the diff shows only the delegate's work.
 - Other env overrides: `DELEGATE_CONF` (alternate registry), `DELEGATE_TIMEOUT` (ask-mode seconds, default 300).

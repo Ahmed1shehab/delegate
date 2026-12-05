@@ -110,15 +110,73 @@ case "${1:-}" in
       OPENAI_API_BASE="$BASE_URL" OPENAI_API_KEY="$API_KEY" DELEGATE_MODEL="$MODEL" \
         exec "$DELEGATE_AGENT_CMD" "$task" "$@"
     fi
-    command -v aider >/dev/null 2>&1 \
-      || die "aider not installed (or not on this shell's PATH — add ~/.local/bin to PATH in ~/.zshenv). Install: curl https://aider.chat/install.sh | sh"
-    # PYTHONUNBUFFERED so progress streams live even when output is piped/backgrounded;
-    # DELEGATE_AGENT_TIMEOUT (seconds) caps each API call on flaky endpoints if set.
-    OPENAI_API_BASE="$BASE_URL" OPENAI_API_KEY="$API_KEY" PYTHONUNBUFFERED=1 \
-      exec aider --model "openai/$MODEL" --weak-model "openai/$MODEL" \
-        --message "$task" --yes-always --no-auto-commits --no-pretty \
-        ${DELEGATE_AGENT_TIMEOUT:+--timeout "$DELEGATE_AGENT_TIMEOUT"} \
-        --no-check-update --no-show-model-warnings "$@";;
+    # Backend: DELEGATE_AGENT=pi|opencode|aider. Default: first installed of
+    # pi (minimal, token-efficient agent) → opencode (batteries included) →
+    # aider (single-pass edits, fallback). pi/opencode are real agent loops:
+    # they explore the repo, edit files, and run commands themselves.
+    backend="${DELEGATE_AGENT:-}"
+    if [ -z "$backend" ]; then
+      if command -v pi >/dev/null 2>&1; then backend=pi
+      elif command -v opencode >/dev/null 2>&1; then backend=opencode
+      else backend=aider; fi
+    fi
+    case "$backend" in
+      pi)
+        command -v pi >/dev/null 2>&1 \
+          || die "pi not installed — run: curl -fsSL https://pi.dev/install.sh | sh"
+        # Isolated per-run config dir: provider generated from models.conf,
+        # key stays in env via $VAR reference. Repo CLAUDE.md/AGENTS.md and
+        # .agents/skills are still discovered from the working directory.
+        pi_dir="$(mktemp -d "${TMPDIR:-/tmp}/delegate-pi.XXXXXX")"
+        # DELEGATE_PI_COMPAT: optional JSON of pi compat flags for quirky gateways,
+        # e.g. '{"requiresToolResultName":true}' for endpoints with strict/nonstandard
+        # tool-result validation (dahl). See pi docs/models.md "OpenAI Compatibility".
+        pi_compat="${DELEGATE_PI_COMPAT:-null}"
+        jq -n --arg base "$BASE_URL" --arg model "$MODEL" --arg keyvar "$KEY_VAR" \
+           --argjson compat "$pi_compat" \
+          '{providers:{delegate:({baseUrl:$base, api:"openai-completions",
+             apiKey:("$"+$keyvar), models:[{id:$model}]}
+             + (if $compat == null then {} else {compat:$compat} end))}}' \
+          > "$pi_dir/models.json" || die "DELEGATE_PI_COMPAT is not valid JSON"
+        pi_args=()
+        for f in "$@"; do
+          if [ -e "$f" ]; then pi_args+=("@$f"); else pi_args+=("$f"); fi
+        done
+        PI_CODING_AGENT_DIR="$pi_dir" PI_OFFLINE=1 \
+          exec pi -p --no-session --provider delegate --model "$MODEL" \
+            ${pi_args[@]+"${pi_args[@]}"} "$task";;
+      opencode)
+        command -v opencode >/dev/null 2>&1 \
+          || die "opencode not installed — run: curl -fsSL https://opencode.ai/install | bash"
+        # Provider config generated inline from models.conf — key stays in env via {env:VAR}.
+        oc_cfg="$(jq -n --arg base "$BASE_URL" --arg model "$MODEL" --arg keyvar "$KEY_VAR" \
+          '{provider:{delegate:{npm:"@ai-sdk/openai-compatible",name:"delegate",
+             options:{baseURL:$base,apiKey:("{env:"+$keyvar+"}")},
+             models:{($model):{name:$model}}}}}')"
+        oc_perm="${DELEGATE_OC_PERMISSION:-}"
+        [ -n "$oc_perm" ] || oc_perm='{"edit":"allow","bash":"allow"}'
+        oc_args=()
+        for f in "$@"; do
+          if [ -e "$f" ]; then oc_args+=(--file "$f"); else oc_args+=("$f"); fi
+        done
+        OPENCODE_CONFIG_CONTENT="$oc_cfg" OPENCODE_PERMISSION="$oc_perm" \
+        OPENCODE_DISABLE_AUTOUPDATE=1 \
+          exec opencode run --model "delegate/$MODEL" --auto \
+            ${oc_args[@]+"${oc_args[@]}"} "$task";;
+      aider)
+        command -v aider >/dev/null 2>&1 \
+          || die "aider not installed (or not on this shell's PATH — add ~/.local/bin to PATH in ~/.zshenv). Install: curl https://aider.chat/install.sh | sh"
+        # PYTHONUNBUFFERED so progress streams live even when output is piped/backgrounded;
+        # DELEGATE_AGENT_TIMEOUT (seconds) caps each API call on flaky endpoints if set.
+        OPENAI_API_BASE="$BASE_URL" OPENAI_API_KEY="$API_KEY" PYTHONUNBUFFERED=1 \
+          exec aider --model "openai/$MODEL" --weak-model "openai/$MODEL" \
+            --message "$task" --yes-always --no-auto-commits --no-pretty \
+            --edit-format "${DELEGATE_EDIT_FORMAT:-diff}" \
+            ${DELEGATE_AGENT_TIMEOUT:+--timeout "$DELEGATE_AGENT_TIMEOUT"} \
+            --no-check-update --no-show-model-warnings "$@";;
+      *)
+        die "unknown DELEGATE_AGENT '$backend' (use pi, opencode, or aider)";;
+    esac;;
   models)
     [ -n "${2:-}" ] || die "usage: run.sh models <model-key>"
     lookup "$2"
