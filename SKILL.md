@@ -13,6 +13,8 @@ The point of delegating is that the *delegate* spends the tokens and does the wo
 
 **Model key:** use the one named in the task ("use kimi"), else default `minimax`. Keys: `bash ~/.claude/skills/delegate/run.sh list`.
 
+**Gemini keys run on the Google AI subscription** (via the Antigravity `agy` CLI, no API key): `gemini` = Neon High (default for "use gemini"), `gemini-max` = Neon XHigh (hardest reasoning), `gemini-fast` = Hydrogen High (routine), `gemini-orch` = Orchestrator Neon (big multi-file agent tasks). Neon currently beats Carbon, so Carbon isn't configured. In agent mode these bypass pi/opencode/aider and run `agy` directly: edits are auto-accepted, shell commands follow agy's own allow-list. Ask mode runs sandboxed in a temp dir, so it can't touch the repo.
+
 **Mode:** if the task involves creating or changing files → **agent mode**. Pure question/text-generation → **ask mode**. The user can force either ("single-shot" → ask; "agent" → agent).
 
 ## Agent mode (default for code tasks)
@@ -66,3 +68,4 @@ Your role stays senior review at the end: analyzer + `git diff`, targeted fixes 
 - `$VAR is not set`: Claude Code's shell is non-interactive, so exports in `~/.zshrc` are invisible — the user must put them in `~/.zshenv` (see README.md). Tell them; don't ask them to paste keys into chat.
 - Unknown/retired model id: `bash ~/.claude/skills/delegate/run.sh models <key>` lists live ids; update `models.conf`.
 - Backend not installed: relay the install command from the error message.
+- agy (gemini keys) denied a shell command in agent mode: it's not on agy's allow-list (`~/.gemini/antigravity-cli/settings.json`). Tell the user; don't add `DELEGATE_AGY_FLAGS=--dangerously-skip-permissions` without their OK.

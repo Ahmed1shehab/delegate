@@ -22,6 +22,7 @@ delegate — send a single-shot task to an OpenAI-compatible model endpoint.
   run.sh models <model-key>                 live model ids on that key's endpoint
 
 Registry: models.conf next to this script — key|base_url|model_id|api_key_env.
+base_url "agy" = run through the Antigravity CLI on the Google AI subscription (no key).
 Adding a provider = adding one line there. Both modes use the same registry.
 EOF
 }
@@ -47,7 +48,33 @@ lookup() {
   API_KEY="${!KEY_VAR:-}"
 }
 
-require_key() { [ -n "$API_KEY" ] || die "\$$KEY_VAR is not set — export it in ~/.zshenv (NOT ~/.zshrc; non-interactive shells don't read zshrc — see README.md)"; }
+require_key() { [ "$BASE_URL" = "agy" ] || [ -n "$API_KEY" ] || die "\$$KEY_VAR is not set — export it in ~/.zshenv (NOT ~/.zshrc; non-interactive shells don't read zshrc — see README.md)"; }
+
+# ── agy backend ──────────────────────────────────────────────────────────────
+# models.conf lines with base_url "agy" run through the Google Antigravity CLI,
+# billed to the user's Google AI subscription instead of an API key.
+# DELEGATE_AGY_FLAGS: extra agy flags (e.g. "--dangerously-skip-permissions").
+agy_bin() { command -v agy >/dev/null 2>&1 || die "agy not installed — see https://antigravity.google/docs/cli"; }
+
+agy_ask() { # $1 = task; optional $IMG. Runs in a throwaway sandboxed dir so it can't touch the repo.
+  agy_bin
+  local d prompt
+  d="$(mktemp -d "${TMPDIR:-/tmp}/delegate-agy.XXXXXX")"
+  prompt="$1"
+  if [ -n "${IMG:-}" ]; then
+    [ -f "$IMG" ] || die "image not found: $IMG"
+    cp "$IMG" "$d/"
+    prompt="Image attached at $d/$(basename "$IMG") — view it first.
+
+$1"
+  fi
+  # --sandbox confines reads/writes to $d; auto-approve only applies inside it.
+  (cd "$d" && agy --new-project --add-dir "$d" --model "$MODEL" \
+      --sandbox --dangerously-skip-permissions --disable-slash-commands \
+      --print-timeout "${TIMEOUT}s" ${DELEGATE_AGY_FLAGS:-} --print "$prompt") \
+    || { rm -rf "$d"; die "agy run failed (model $MODEL)"; }
+  rm -rf "$d"
+}
 
 chat() { # $1 = task text; optional $IMG = image path for vision input
   local payload resp mime b64f
@@ -104,6 +131,21 @@ case "${1:-}" in
       || die "refusing to run an agent in your home directory — cd into the project first"
     lookup "$2"; require_key
     task="$3"; shift 3
+    if [ "$BASE_URL" = "agy" ]; then
+      agy_bin
+      # Edits auto-accepted; shell commands follow agy's own allow-list
+      # (~/.gemini/antigravity-cli/settings.json). Extra args: existing paths are
+      # named in the prompt, anything else passes through to agy.
+      agy_args=(); files=()
+      for f in "$@"; do if [ -e "$f" ]; then files+=("$f"); else agy_args+=("$f"); fi; done
+      [ ${#files[@]} -gt 0 ] && task="$task
+
+Start with these files: ${files[*]}"
+      exec agy --new-project --add-dir "$(pwd -P)" --model "$MODEL" \
+        --mode "${DELEGATE_AGY_MODE:-accept-edits}" --disable-slash-commands \
+        --print-timeout "${DELEGATE_AGY_TIMEOUT:-60m}" ${DELEGATE_AGY_FLAGS:-} \
+        ${agy_args[@]+"${agy_args[@]}"} --print "$task"
+    fi
     # Override hook: point DELEGATE_AGENT_CMD at any script/binary; it receives
     # the task + file args, with OPENAI_API_BASE/OPENAI_API_KEY/DELEGATE_MODEL set.
     if [ -n "${DELEGATE_AGENT_CMD:-}" ]; then
@@ -180,6 +222,7 @@ case "${1:-}" in
   models)
     [ -n "${2:-}" ] || die "usage: run.sh models <model-key>"
     lookup "$2"
+    if [ "$BASE_URL" = "agy" ]; then agy_bin; exec agy models; fi
     args=(-sS --max-time 60 "$BASE_URL/models")
     [ -n "$API_KEY" ] && args+=(-H "Authorization: Bearer $API_KEY")
     resp="$(curl "${args[@]}")" || die "request to $BASE_URL failed"
@@ -195,5 +238,5 @@ case "${1:-}" in
     case "$MODEL" in CHANGEME*) die "placeholder model id for '$key' — run 'run.sh models $key' and edit $CONF";; esac
     if [ $# -gt 0 ]; then task="$*"; else task="$(cat)"; fi
     [[ "$task" =~ [^[:space:]] ]] || die "empty task"
-    chat "$task";;
+    if [ "$BASE_URL" = "agy" ]; then agy_ask "$task"; else chat "$task"; fi;;
 esac

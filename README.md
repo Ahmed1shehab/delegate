@@ -33,7 +33,7 @@ Claude Code runs shell commands in a **non-interactive** shell, which for zsh so
 ```bash
 # in ~/.zshenv
 export DAHL_API_KEY="..."      # minimax / kimi
-export GEMINI_API_KEY="..."    # gemini
+export GEMINI_API_KEY="..."    # only for the commented-out gemini-api line
 ```
 
 ## Usage
@@ -70,7 +70,12 @@ Helpers: `run.sh list` (configured keys), `run.sh models <key>` (live ids on tha
 | ------- | ------------------------ | --------------------------------- |
 | minimax | `MiniMaxAI/MiniMax-M2.7` | inference.dahl.global (default)   |
 | kimi    | `moonshotai/Kimi-K2.6`   | inference.dahl.global             |
-| gemini  | `gemini-3.5-flash`       | Google OpenAI-compat              |
+| gemini      | `gemini-4-neon-high`            | Google AI subscription via `agy` |
+| gemini-max  | `gemini-4-neon-xhigh`           | Google AI subscription via `agy` |
+| gemini-fast | `gemini-4-hydrogen-high`        | Google AI subscription via `agy` |
+| gemini-orch | `gemini-pro-orchestrator-neon`  | Google AI subscription via `agy` |
+
+**`agy` entries (Dec 2026):** a `base_url` of `agy` runs the Antigravity CLI instead of an HTTP endpoint, so it bills the Google AI subscription (no key; the 4th field is `-`). Ask mode runs sandboxed in a temp dir (`-i` images are copied in); agent mode runs `agy --mode accept-edits` in the repo. Env: `DELEGATE_AGY_MODE`, `DELEGATE_AGY_TIMEOUT` (default `60m`), `DELEGATE_AGY_FLAGS`. The old API route is kept commented out as `gemini-api`.
 
 `glm` (`zai-org/GLM-5.2`) is commented out — dahl lists it "coming soon" but the endpoint doesn't serve it; uncomment when `run.sh models glm` shows a GLM id.
 
